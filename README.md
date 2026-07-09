@@ -10,6 +10,7 @@ metadata and content heuristics — safely, reviewably, and reversibly.
 
 | Document | Purpose |
 |---|---|
+| [USAGE.md](USAGE.md) | How to run the tool: install, pipeline walkthrough, CLI reference, config |
 | [docs/SPEC.md](docs/SPEC.md) | Full specification: goals, architecture, interfaces, invariants |
 | [docs/PLAN.md](docs/PLAN.md) | Development plan: work-package breakdown, dependency order, parallelization |
 | [docs/work-packages/](docs/work-packages/) | One self-contained brief per work package — feed each to an independent agent |
