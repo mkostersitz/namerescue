@@ -89,8 +89,9 @@ class Progress:
 
     def tick(self, count: int = 1) -> None:
         self.n += count
-        total_known = self.total is not None
-        should_render = self.n % self.every == 0 or (total_known and self.n == self.total)
+        should_render = self.n % self.every == 0 or (
+            self.total is not None and self.n == self.total
+        )
         if should_render:
             self._render_progress()
         if self.n % self.log_every == 0:

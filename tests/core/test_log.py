@@ -21,6 +21,7 @@ def test_progress_unknown_total_prints_indexed_counter(capsys) -> None:
 
 
 def test_progress_periodically_writes_jsonl_log(tmp_path: Path) -> None:
+    # Keep a handle so we can close handlers opened by setup_logging.
     logger = setup_logging(tmp_path)
 
     progress = Progress(3, "identify", every=10, log_every=2)
