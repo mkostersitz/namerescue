@@ -86,16 +86,17 @@ def run(
             )
             progress.tick()
             continue
-        added.append(
-            Record(
-                id=digest[:8],
-                src=p.as_posix(),
-                size=size,
-                mtime=mtime,
-                sha256=digest,
-                status=inventory.STATUS_SCANNED,
+        else:
+            added.append(
+                Record(
+                    id=digest[:8],
+                    src=p.as_posix(),
+                    size=size,
+                    mtime=mtime,
+                    sha256=digest,
+                    status=inventory.STATUS_SCANNED,
+                )
             )
-        )
         progress.tick()
     progress.done()
 

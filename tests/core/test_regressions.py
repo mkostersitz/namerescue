@@ -97,4 +97,6 @@ def test_scan_continues_when_hashing_one_file_fails(tmp_path, monkeypatch):
     assert added == 1
 
     records = inventory.read_records(work / "inventory.jsonl")
-    assert [r.src for r in records] == [ok.as_posix()]
+    sources = [r.src for r in records]
+    assert sources == [ok.as_posix()]
+    assert bad.as_posix() not in sources
