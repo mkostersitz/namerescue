@@ -55,10 +55,12 @@ def run(
     if include_ext:
         inc = {e.lower().lstrip(".") for e in include_ext}
 
+    index_progress = Progress(None, "scan:index", every=200, unit="indexed")
     candidates: list[Path] = []
     for p in src.rglob("*"):
         if not p.is_file():
             continue
+        index_progress.tick()
         if inc is not None and p.suffix.lower().lstrip(".") not in inc:
             continue
         if p.as_posix() in known_src:
@@ -66,8 +68,9 @@ def run(
         candidates.append(p)
         if limit is not None and len(candidates) >= limit:
             break
+    index_progress.done()
 
-    progress = Progress(len(candidates), "scan")
+    progress = Progress(len(candidates), "scan:hash")
     added: list[Record] = []
     for p in candidates:
         try:
