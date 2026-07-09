@@ -1,0 +1,32 @@
+# NameRescue dependencies. Pinned centrally so all extractor work packages
+# build against one consistent, pre-installed environment.
+
+# --- core (WP-00) ---
+# identify uses in-house signature detection (no puremagic) so it tolerates
+# leading garbage and truncation in recovered files.
+pytest==9.1.1
+ruff==0.15.20
+
+# --- WP-02 legacy office (doc/xls/ppt/rtf) ---
+olefile==0.47
+
+# --- WP-03 pdf ---
+pypdf==6.14.2
+
+# --- WP-04 audio (mp3/flac/m4a/ogg/wav/wma) ---
+mutagen==1.48.1
+
+# --- WP-05 images (jpg/png/gif/tiff/heic/bmp/webp) ---
+pillow==12.3.0
+pillow-heif==1.4.0
+
+# --- WP-07 email (eml/msg) ---
+extract-msg==0.55.0
+
+# --- WP-08 text (txt/csv/html/md/json/xml) ---
+charset-normalizer==3.4.9
+
+# --- WP-09 archives (zip/7z/rar) ---
+py7zr==1.1.3
+
+# WP-01 (OOXML) and WP-06 (video) intentionally use stdlib only.

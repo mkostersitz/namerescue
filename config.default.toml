@@ -1,0 +1,26 @@
+# NameRescue default configuration.
+# Copy to <WORK_DIR>/config.toml to override per project.
+
+[analyze]
+# Per-file extractor wall-clock timeout (seconds).
+timeout_seconds = 30
+
+# Per-type filename templates. Placeholders reference extractor evidence
+# fields; {track:02d} zero-pads an integer. If ANY referenced field is
+# missing or empty, the proposer falls back to the extractor's best
+# candidate name. Extractors emit dates already formatted (YYYY-MM-DD), so
+# templates use plain {field} substitution — no strftime here.
+[templates]
+mp3  = "{artist} - {album} - {track:02d} - {title}"
+flac = "{artist} - {album} - {track:02d} - {title}"
+m4a  = "{artist} - {title}"
+ogg  = "{artist} - {title}"
+wma  = "{artist} - {title}"
+# Documents/photos/email/video/archives intentionally have no template:
+# their extractors emit fully-formed candidate names (e.g.
+# "2019-03-12 Board minutes"), which the proposer uses directly.
+
+[assist]
+# Used only by the optional WP-10 'assist' stage. Set at implementation
+# time to the cheapest current small Anthropic model.
+model = "claude-haiku-4-5-20251001"
