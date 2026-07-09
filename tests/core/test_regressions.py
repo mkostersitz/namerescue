@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import random
 
-from namerescue.core import identify, inventory, propose
+from namerescue.core import identify, inventory, propose, scan
 from namerescue.core.inventory import Record
 
 
@@ -71,3 +71,30 @@ def test_propose_skips_applied_records(tmp_path):
     # Fresh record proposed normally.
     assert records["bbbb0002"].status == inventory.STATUS_PROPOSED
     assert records["bbbb0002"].proposed == "Shopping list here.txt"
+
+
+def test_scan_continues_when_hashing_one_file_fails(tmp_path, monkeypatch):
+    """A single unreadable file during scan must not abort the whole run."""
+    src = tmp_path / "src"
+    work = tmp_path / "work"
+    src.mkdir()
+
+    bad = src / "bad.bin"
+    ok = src / "ok.bin"
+    bad.write_bytes(b"bad")
+    ok.write_bytes(b"ok")
+
+    real_hash_file = scan.hash_file
+
+    def flaky_hash(path):
+        if path == bad:
+            raise OSError("permission denied")
+        return real_hash_file(path)
+
+    monkeypatch.setattr(scan, "hash_file", flaky_hash)
+
+    added = scan.run(str(src), str(work))
+    assert added == 1
+
+    records = inventory.read_records(work / "inventory.jsonl")
+    assert [r.src for r in records] == [ok.as_posix()]

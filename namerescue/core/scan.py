@@ -8,6 +8,7 @@ re-run picks up newly restored files without redoing work.
 from __future__ import annotations
 
 import hashlib
+import logging
 from datetime import datetime
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from .inventory import Record
 from .log import Progress
 
 _CHUNK = 1024 * 1024
+_log = logging.getLogger("namerescue")
 
 
 def hash_file(path: Path) -> tuple[str, int]:
@@ -70,14 +72,20 @@ def run(
     for p in candidates:
         try:
             stat = p.stat()
-        except OSError:
+            if stat.st_size < min_size:
+                progress.tick()
+                continue
+            digest, size = hash_file(p)
+            mtime = datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds")
+        except (OSError, OverflowError, ValueError) as exc:
+            _log.warning(
+                "scan skipped file %s: %s",
+                p.as_posix(),
+                exc,
+                extra={"stage": "scan"},
+            )
             progress.tick()
             continue
-        if stat.st_size < min_size:
-            progress.tick()
-            continue
-        digest, size = hash_file(p)
-        mtime = datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds")
         added.append(
             Record(
                 id=digest[:8],
