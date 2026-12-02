@@ -46,12 +46,21 @@ def _sanitize_filename(filename: str, dir_len: int) -> str:
     return f"{safe_stem}{ext}"
 
 
-def _jkey(entry: dict[str, Any]) -> str:
-    """Journal identity of one operation. Record ids are only the first 8
-    hex digits of the content hash, so identical files (duplicates) and even
-    the occasional hash-prefix collision share an id: the source path is
-    part of the key."""
-    return f"{entry['id']}|{Path(entry['src']).as_posix()}"
+def _jkey(entry: dict[str, Any], base: str | None = None) -> str:
+    """Journal identity of one operation: record id + source path + the
+    destination base folder.
+
+    * Record ids are only the first 8 hex digits of the content hash, so
+      identical files (duplicates) and rare hash-prefix collisions share an
+      id: the source path is part of the key.
+    * The base is part of the key so that copying the same plan to a *new*
+      ``--dest`` is a new operation instead of being mistaken for the
+      already-completed copy into the old one. Journal lines written before
+      ``base`` was recorded fall back to the destination's parent folder.
+    """
+    if base is None:
+        base = entry.get("base") or Path(entry.get("dest", "")).parent.as_posix()
+    return f"{entry['id']}|{Path(entry['src']).as_posix()}|{os.path.normcase(base)}"
 
 
 def _read_journal(path: Path) -> dict[str, dict[str, Any]]:
@@ -133,6 +142,7 @@ def run(
 
     used_by_dir: dict[str, set[str]] = {}
     counts = {"applied": 0, "skipped": 0, "errors": 0, "already": 0}
+    done: set[tuple[str, str]] = set()
 
     for row in rows:
         rid = row["id"]
@@ -150,11 +160,13 @@ def run(
         target_dir = base_dir / rel_dir if rel_dir else base_dir
         used = used_by_dir.setdefault(target_dir.as_posix(), set())
 
-        prior = journal.get(_jkey({"id": rid, "src": src.as_posix()}))
+        key = _jkey({"id": rid, "src": src.as_posix()}, base_dir.as_posix())
+        prior = journal.get(key)
         if prior is not None:
             src_p, dest_p = Path(prior["src"]), Path(prior["dest"])
             if _op_done(prior["op"], src_p, dest_p):
                 counts["already"] += 1
+                done.add((rid, src.as_posix()))
                 continue
             # Journaled but not completed (crash between write-ahead and op):
             # retry the exact same operation idempotently, no re-journal.
@@ -184,12 +196,17 @@ def run(
             else:
                 os.rename(src, dest_p)
             counts["applied"] += 1
+            done.add((rid, src.as_posix()))
         except OSError as exc:
             _log.error("apply failed: %s", exc,
                        extra={"record_id": rid, "stage": "apply"})
             counts["errors"] += 1
 
-    _update_inventory_status(plan.parent, {_jkey(r) for r in rows})
+    if mode != "copy":
+        # Only a move changes where the file lives (and so makes the
+        # inventory's ``src`` stale). A copy leaves the source in place, so
+        # the record stays eligible for the next run / another destination.
+        _update_inventory_status(plan.parent, done)
     return counts
 
 
@@ -208,16 +225,15 @@ def _prune_empty_dirs(start: Path, base: Path | None) -> None:
         cur = cur.parent
 
 
-def _update_inventory_status(work_dir: Path, applied_keys: set[str]) -> None:
-    """Best-effort: mark applied records in the inventory if present."""
+def _update_inventory_status(work_dir: Path, done: set[tuple[str, str]]) -> None:
+    """Best-effort: mark moved records as applied in the inventory."""
     inv_path = work_dir / "inventory.jsonl"
     if not inv_path.exists():
         return
     records = inventory.read_records(inv_path)
     changed = False
     for rec in records:
-        key = _jkey({"id": rec.id, "src": rec.src})
-        if key in applied_keys and rec.status == inventory.STATUS_PROPOSED:
+        if rec.status == inventory.STATUS_PROPOSED and (rec.id, Path(rec.src).as_posix()) in done:
             rec.status = inventory.STATUS_APPLIED
             changed = True
     if changed:

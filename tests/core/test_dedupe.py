@@ -267,10 +267,12 @@ def test_skipping_one_quarantined_copy_does_not_mark_it_applied(tmp_path: Path) 
         w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
-    apply.run(str(plan), mode="copy", dest=str(tmp_path / "out"), yes=True)
-    recs = {Path(r.src).name: r for r in inventory.read_records(work / "inventory.jsonl")}
-    assert recs["Minutes.txt"].status == inventory.STATUS_APPLIED
-    assert recs["f1234567.CHK"].status == inventory.STATUS_PROPOSED
+    apply.run(str(plan), mode="rename", yes=True)
+    recs = {r.id + Path(r.src).name: r for r in inventory.read_records(work / "inventory.jsonl")}
+    moved = [r for r in recs.values() if r.status == inventory.STATUS_APPLIED]
+    kept = [r for r in recs.values() if r.status == inventory.STATUS_PROPOSED]
+    assert len(moved) == 2 and len(kept) == 1
+    assert kept[0].src.endswith("f1234567.CHK")  # skipped copy was not touched
 
 
 def test_copy_marks_and_preference_for_fewest_suffixes() -> None:
