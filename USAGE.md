@@ -118,7 +118,29 @@ only proposed once — the rest are marked as duplicates and left alone.
 
 This writes `plan.csv` in the work directory — **open it in a
 spreadsheet and review it before applying.** Columns: `id, src, proposed,
-action, confidence, source, group`.
+action, confidence, source, group, dest_dir, root`.
+
+**Folder layout.** Files are not just renamed — they are sorted into
+folders named after their detected type, with the original folder
+structure kept underneath when it is known (relative to the directory you
+scanned):
+
+```
+<base>/docx/recup_dir.1/2019/2019-03-12 Board minutes.docx
+<base>/mov/2019-03-12 14.02.11 iPhone 12 Pro Live Photo.mov
+<base>/unknown/random/IMG_0001.MOV.___
+```
+
+`<base>` is `--dest` for `apply --mode copy`, or the scanned root for
+`--mode rename` (files are moved into the new sub-folders). The folder is
+the `dest_dir` column (relative to the base) and is editable like any other
+column; it is re-sanitized on apply and can never point outside the base.
+If the scanned tree is flat (as for many recovery tools), there is simply
+no structure underneath the type folder. Use `propose --flat` — or set
+`[layout] group_by_type = false` / `keep_structure = false` in
+`config.toml` — to keep files where they are / copy flat. `undo` also
+removes the empty folders `apply` created. Plans from older versions (no
+`dest_dir` column) behave as before.
 
 - Edit `proposed` to change a name.
 - Set `action` to `skip` on any row to leave that file untouched.

@@ -124,7 +124,7 @@ def test_unknown_name_collision_with_existing_marker_file_is_numbered(tmp_path: 
     (d / "IMG_1.MOV.___").write_bytes(b"b" * 64)  # unrelated file already there
     work = tmp_path / "work"
     inventory.write_records(work / "inventory.jsonl", [_rec(f)])
-    propose.run(str(work))
+    propose.run(str(work), flat=True)
     (rec,) = inventory.read_records(work / "inventory.jsonl")
     assert rec.proposed == "IMG_1.MOV (2).___"
 

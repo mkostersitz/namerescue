@@ -109,7 +109,7 @@ def _render_proposals_table(records: list[Record]) -> str:
     for rec in records:
         conf = _best_confidence(rec)
         source = _proposal_source(rec)
-        proposed = rec.proposed or ""
+        proposed = f"{rec.dest_dir}/{rec.proposed}" if rec.dest_dir and rec.proposed else (rec.proposed or "")
         damaged = "yes" if rec.damaged else "no"
         rows.append(
             "<tr>"
@@ -190,7 +190,7 @@ def _render_unknowns(records: list[Record]) -> str:
     ]
     for g, rs in sorted(by_group.items(), key=lambda kv: -len(kv[1])):
         rows = "\n".join(
-            f"<tr><td>{_esc(r.src)}</td><td>{r.size}</td><td>{_esc(r.proposed or '')}</td></tr>"
+            f"<tr><td>{_esc(r.src)}</td><td>{r.size}</td><td>{_esc((r.dest_dir + '/' if r.dest_dir else '') + (r.proposed or ''))}</td></tr>"
             for r in rs
         )
         parts.append(

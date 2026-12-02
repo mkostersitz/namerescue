@@ -64,3 +64,19 @@ def sanitize_stem(
         if not s:
             return fallback
     return s
+
+
+def sanitize_rel_dir(rel: str) -> str:
+    """Return a safe *relative* directory path (POSIX separators) from ``rel``.
+
+    Each component is sanitized like a filename stem. Empty parts, ``.`` and
+    ``..`` are dropped, and drive letters / leading separators can never
+    survive, so the result can only descend below whatever base it is joined
+    to -- plan.csv is user-editable and must not be able to escape it.
+    """
+    parts: list[str] = []
+    for comp in re.split(r"[/\\]+", rel or ""):
+        if comp in ("", ".", ".."):
+            continue
+        parts.append(sanitize_stem(comp, dir_len=0, ext_len=0, fallback="_"))
+    return "/".join(parts)

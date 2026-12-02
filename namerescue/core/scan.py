@@ -98,6 +98,7 @@ def run(
                     mtime=mtime,
                     sha256=digest,
                     status=inventory.STATUS_SCANNED,
+                    src_root=src.as_posix(),
                 )
             )
         progress.tick()
