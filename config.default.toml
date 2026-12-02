@@ -35,6 +35,15 @@ suffix = ".___"
 group_by_type = true
 keep_structure = true
 
+[dedupe]
+# Exact duplicates (same sha256). "skip": only the best copy is renamed /
+# copied, the rest are left alone. "quarantine": the rest are also named and
+# moved/copied, but into `folder` so you can review and delete them yourself.
+# NameRescue never deletes files. Analysis runs once per duplicate group.
+action = "skip"
+folder = "_duplicates"
+analyze_once = true
+
 [assist]
 # Used only by the optional WP-10 'assist' stage. Set at implementation
 # time to the cheapest current small Anthropic model.

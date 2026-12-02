@@ -8,12 +8,14 @@ the core guards anyway.
 
 from __future__ import annotations
 
+import copy
 import logging
 import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from . import inventory
+from . import dedupe, inventory
+from .config import load_config
 from .inventory import Record
 from .log import Progress
 from .plugin import Evidence
@@ -82,7 +84,21 @@ def run(
     if limit is not None:
         todo = todo[:limit]
 
-    progress = Progress(len(todo), "analyze")
+    # Identical bytes give identical evidence, so extract once per sha256
+    # group and copy the result to the other members afterwards.
+    total = len(todo)
+    followers: dict[str, list[Record]] = {}
+    if load_config(work_dir).get("dedupe", {}).get("analyze_once", True):
+        by_hash: dict[str, list[Record]] = {}
+        for r in todo:
+            by_hash.setdefault(r.sha256, []).append(r)
+        reps = {h: dedupe.pick_canonical(g) for h, g in by_hash.items()}
+        followers = {
+            h: [r for r in g if r is not reps[h]] for h, g in by_hash.items() if len(g) > 1
+        }
+        todo = [r for r in todo if reps[r.sha256] is r]
+
+    progress = Progress(total, "analyze")
     analyzed = errors = 0
     for rec in todo:
         extractor = extractors.get(rec.type)
@@ -111,6 +127,19 @@ def run(
             _apply_evidence(rec, value)
             analyzed += 1
         progress.tick()
+
+    for rec in todo:
+        for dup in followers.get(rec.sha256, []):
+            dup.evidence = dict(rec.evidence)
+            dup.candidates = copy.deepcopy(rec.candidates)
+            dup.damaged = rec.damaged
+            dup.error = rec.error
+            dup.status = rec.status
+            if rec.status == inventory.STATUS_ERROR:
+                errors += 1
+            else:
+                analyzed += 1
+            progress.tick()
     progress.done()
 
     inventory.write_records(inv_path, records)

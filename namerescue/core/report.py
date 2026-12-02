@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from . import dedupe
 from .inventory import Record, read_records
 
 # Histogram buckets over confidence in [0.0, 1.0]; each bucket is
@@ -140,18 +141,56 @@ def _render_proposals_table(records: list[Record]) -> str:
     )
 
 
+_MAX_DUP_GROUPS = 500
+_MAX_DUP_PATHS = 5
+
+
+def _fmt_size(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if size < 1024 or unit == "TiB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{n} B"
+
+
 def _render_duplicates(records: list[Record]) -> str:
-    dupes = [r for r in records if r.duplicate_of]
-    if not dupes:
+    groups = dedupe.group_by_hash(records)
+    if not groups:
         return "<p>No duplicates found.</p>"
-    rows = "\n".join(
-        f"<tr><td>{_esc(r.src)}</td><td>{_esc(r.duplicate_of)}</td></tr>"
-        for r in dupes
-    )
+    entries = []
+    for group in groups.values():
+        keep = dedupe.pick_canonical(group)
+        extra = sorted((r for r in group if r is not keep), key=lambda r: r.src.lower())
+        entries.append((keep, extra, len(extra) * keep.size))
+    entries.sort(key=lambda e: (-e[2], e[0].src.lower()))
+    redundant = sum(len(e[1]) for e in entries)
+    reclaim = sum(e[2] for e in entries)
+
+    rows = []
+    for keep, extra, waste in entries[:_MAX_DUP_GROUPS]:
+        shown = "<br>".join(_esc(r.src) for r in extra[:_MAX_DUP_PATHS])
+        if len(extra) > _MAX_DUP_PATHS:
+            shown += f"<br>&hellip; and {len(extra) - _MAX_DUP_PATHS} more"
+        rows.append(
+            "<tr>"
+            f"<td>{_esc(keep.src)}<br><small>id {_esc(keep.id)}</small></td>"
+            f"<td data-sort=\"{len(extra)}\">{len(extra)}</td>"
+            f"<td data-sort=\"{waste}\">{_esc(_fmt_size(waste))}</td>"
+            f"<td>{shown}</td>"
+            "</tr>"
+        )
+    note = ""
+    if len(entries) > _MAX_DUP_GROUPS:
+        note = (f"<p>Showing the {_MAX_DUP_GROUPS} largest of {len(entries)} groups; "
+                "run <code>namerescue dedupe</code> for the full list (duplicates.csv).</p>")
     return (
+        f"<p>{len(entries)} duplicate group(s), {redundant} redundant file(s), "
+        f"{_esc(_fmt_size(reclaim))} reclaimable. Nothing is deleted by NameRescue.</p>"
         "<table class=\"duplicates\">"
-        "<thead><tr><th>Source path</th><th>Duplicate of (id)</th></tr></thead>"
-        f"<tbody>{rows}</tbody></table>"
+        "<thead><tr><th>Kept copy</th><th>Extra copies</th><th>Reclaimable</th>"
+        "<th>Redundant copies</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table>{note}"
     )
 
 

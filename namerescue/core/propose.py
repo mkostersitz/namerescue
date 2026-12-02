@@ -5,6 +5,10 @@ template when all its fields are present), sanitize, add the correct
 extension, and resolve collisions. Exact-duplicate content (same sha256) is
 renamed only once; later copies are marked ``duplicate_of`` / skipped.
 
+Exact duplicates (same sha256): one canonical copy is named normally; the
+rest are skipped (default) or quarantined under ``_duplicates/`` -- see
+``dedupe.py`` and ``--duplicates``.
+
 Files whose type could not be determined are never given a generated name or
 a guessed extension: they keep their original name (original extension
 included, as an unverified hint) plus a ``.___`` marker, and are tagged with
@@ -30,7 +34,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import inventory, types
+from . import dedupe, inventory, types
 from .config import load_config
 from .inventory import Record
 from .sanitize import sanitize_rel_dir, sanitize_stem
@@ -131,8 +135,19 @@ def _unique(
         i += 1
 
 
-def run(work_dir: str, *, out: str | None = None, flat: bool = False) -> dict[str, int]:
-    """Build proposals and write plan.csv. Returns summary counts."""
+def run(
+    work_dir: str,
+    *,
+    out: str | None = None,
+    flat: bool = False,
+    duplicates: str | None = None,
+) -> dict[str, int]:
+    """Build proposals and write plan.csv. Returns summary counts.
+
+    ``duplicates`` is ``"skip"`` (default: redundant copies are left alone
+    and not copied/moved) or ``"quarantine"`` (they get a normal name but
+    go under ``[dedupe] folder``, ``_duplicates`` by default).
+    """
     inv_path = Path(work_dir) / "inventory.jsonl"
     plan_path = Path(out) if out else Path(work_dir) / "plan.csv"
     cfg = load_config(work_dir)
@@ -140,8 +155,23 @@ def run(work_dir: str, *, out: str | None = None, flat: bool = False) -> dict[st
 
     records = inventory.read_records(inv_path)
 
-    # Duplicate detection: first occurrence of a sha256 is canonical.
-    seen_hash: dict[str, str] = {}
+    dedupe_cfg = cfg.get("dedupe", {})
+    dup_mode = (duplicates or dedupe_cfg.get("action", "skip")).lower()
+    if dup_mode not in ("skip", "quarantine"):
+        raise ValueError(f"duplicates must be 'skip' or 'quarantine', not {dup_mode!r}")
+    dup_folder: str = dedupe_cfg.get("folder", dedupe.DEFAULT_FOLDER)
+
+    # Duplicate detection: one canonical record per sha256 (best typed /
+    # intact / best-evidenced / meaningfully-named copy, or one already
+    # applied). Everything past the analysis stage takes part, including
+    # applied and skipped records, so canonical choice is stable on re-runs.
+    candidates_in = [
+        r for r in records
+        if r.status not in (inventory.STATUS_SCANNED, inventory.STATUS_IDENTIFIED)
+    ]
+    canonical_of = {
+        h: dedupe.pick_canonical(g) for h, g in dedupe.group_by_hash(candidates_in).items()
+    }
     # Collision avoidance is per target directory (rename-in-place model);
     # apply re-checks against the real destination too.
     used_by_dir: dict[str, set[str]] = {}
@@ -157,26 +187,36 @@ def run(work_dir: str, *, out: str | None = None, flat: bool = False) -> dict[st
     for rec in records:
         # Only records that have been analyzed (or already proposed, on a
         # re-run) are eligible. Skip not-yet-analyzed records, and skip ones
-        # already applied or resolved as duplicates so a re-run of propose
-        # after apply never recomputes against a now-stale ``src`` path.
+        # already applied so a re-run of propose after apply never
+        # recomputes against a now-stale ``src`` path. Skipped duplicates
+        # are re-evaluated (their files never moved), so switching
+        # ``--duplicates`` mode on a re-run works.
         if rec.status in (
             inventory.STATUS_SCANNED,
             inventory.STATUS_IDENTIFIED,
             inventory.STATUS_APPLIED,
-            inventory.STATUS_SKIPPED,
         ):
             continue
-
-        if rec.sha256 in seen_hash:
-            rec.duplicate_of = seen_hash[rec.sha256]
-            rec.proposed = None
-            rec.status = inventory.STATUS_SKIPPED
-            counts["duplicates"] += 1
+        if rec.status == inventory.STATUS_SKIPPED and not rec.duplicate_of:
             continue
-        seen_hash[rec.sha256] = rec.id
+
+        canon = canonical_of.get(rec.sha256)
+        quarantine = False
+        if canon is not None and canon is not rec:
+            rec.duplicate_of = canon.id
+            counts["duplicates"] += 1
+            if dup_mode != "quarantine":
+                rec.proposed = None
+                rec.status = inventory.STATUS_SKIPPED
+                continue
+            quarantine = True
+        else:
+            rec.duplicate_of = None
 
         root = rec.src_root or fallback_root
         rec.dest_dir = _dest_dir(rec, root, by_type=by_type, keep_structure=keep_structure)
+        if quarantine:
+            rec.dest_dir = sanitize_rel_dir(f"{dup_folder}/{rec.dest_dir}")
         src_parent = Path(rec.src).parent
         target_dir = Path(root) / rec.dest_dir if (root and rec.dest_dir) else src_parent
         dir_str = target_dir.as_posix()
@@ -249,7 +289,10 @@ def _write_plan(plan_path: Path, records: list[Record], fallback_root: str = "")
                 continue
             best = _best_candidate(rec)
             conf = best["confidence"] if best else 0.0
-            src_prov = rec.evidence.get("_proposal_source", "")
+            src_prov = (
+                f"duplicate_of:{rec.duplicate_of}" if rec.duplicate_of
+                else rec.evidence.get("_proposal_source", "")
+            )
             writer.writerow(
                 [rec.id, rec.src, rec.proposed, "rename", conf, src_prov, rec.group,
                  rec.dest_dir, root]

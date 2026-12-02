@@ -114,7 +114,8 @@ name (`{type} {date} {id}`). Names are sanitized for the filesystem
 (illegal characters removed, reserved device names avoided, length
 capped), the correct extension is attached, and collisions get a `(2)`,
 `(3)`, … suffix. **Exact-duplicate files** (identical content hash) are
-only proposed once — the rest are marked as duplicates and left alone.
+only proposed once — the rest are marked as duplicates and left alone (or
+quarantined, see [`dedupe`](#dedupe--find-exact-duplicates-read-only-optional)).
 
 This writes `plan.csv` in the work directory — **open it in a
 spreadsheet and review it before applying.** Columns: `id, src, proposed,
@@ -146,6 +147,40 @@ removes the empty folders `apply` created. Plans from older versions (no
 - Set `action` to `skip` on any row to leave that file untouched.
 - `--out path.csv` — write the plan somewhere other than
   `<work>/plan.csv`.
+
+### `dedupe` — find exact duplicates (read-only, optional)
+
+```powershell
+& $PY -m namerescue dedupe --work $WORK
+```
+
+Groups files with identical content (same sha256) and writes
+`duplicates.csv` (`group, role, id, src, size, type, canonical_src`),
+biggest wasted space first, then prints how many redundant files and how
+much space that is. It works right after `scan` and **never moves or
+deletes anything** — NameRescue has no delete operation at all.
+
+For each group one copy is kept as the *canonical* one, chosen by (in
+order): already filed by an earlier run; recognized type over unknown;
+intact over damaged; most confident name evidence; **fewest trailing `(n)`
+copy suffixes** (`IMG_0208.MOV` beats `IMG_0208(3)(2).MOV`); a
+meaningful file name over a hash-like one; then path order.
+
+How duplicates are handled through the pipeline:
+
+- **`analyze`** extracts evidence once per group and shares it with the
+  other copies (big time saver when most files are duplicates; turn off with
+  `[dedupe] analyze_once = false`).
+- **`propose`** names and sorts only the canonical copy. The rest are
+  skipped (`--duplicates skip`, the default: not renamed, copied or moved),
+  or with `propose --duplicates quarantine` they are named normally but
+  filed under a `_duplicates/` folder (`[dedupe] folder`) — in `copy` mode
+  that is `<dest>/_duplicates/<type>/…`, in `rename` mode
+  `<scanned root>/_duplicates/…`. Review that folder and delete it yourself
+  when satisfied; `undo` puts everything back. Switching the mode and
+  re-running `propose` is fine.
+- **`report`** lists each group: kept copy, number of extra copies,
+  reclaimable space, and the redundant paths.
 
 ### 5. `report` — generate a browsable review page
 
@@ -229,7 +264,8 @@ $SRC  = "E:\restored"
 & $PY -m namerescue scan     $SRC --work $WORK
 & $PY -m namerescue identify --work $WORK
 & $PY -m namerescue analyze  --work $WORK
-& $PY -m namerescue propose  --work $WORK
+& $PY -m namerescue dedupe   --work $WORK     # optional: how many duplicates?
+& $PY -m namerescue propose  --work $WORK         # or: --duplicates quarantine
 & $PY -m namerescue report   --work $WORK
 # open C:\namerescue-work\report.html, review, edit plan.csv if needed
 & $PY -m namerescue apply --plan "$WORK\plan.csv" --mode copy --dest "E:\recovered-named"
