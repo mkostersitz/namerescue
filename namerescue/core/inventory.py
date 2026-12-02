@@ -47,6 +47,9 @@ class Record:
     proposed: str | None = None
     duplicate_of: str | None = None
     status: str = STATUS_SCANNED
+    # Why a file could not be typed, e.g. "unknown:random" (see identify).
+    # Empty for identified files. Older inventories simply lack this field.
+    group: str = ""
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Record":

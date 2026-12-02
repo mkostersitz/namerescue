@@ -159,12 +159,47 @@ def _render_unknowns(records: list[Record]) -> str:
     unknowns = [r for r in records if r.type == "unknown"]
     if not unknowns:
         return "<p>No unknown files.</p>"
-    rows = "\n".join(f"<tr><td>{_esc(r.src)}</td></tr>" for r in unknowns)
-    return (
-        "<table class=\"unknowns\">"
-        "<thead><tr><th>Source path</th></tr></thead>"
-        f"<tbody>{rows}</tbody></table>"
+
+    explain = {
+        "unknown:random": (
+            "Random-looking data (head, middle and tail all ~8 bits/byte of entropy). "
+            "No structure or metadata exists to recognize; typically encrypted, "
+            "overwritten, or read from the wrong region of the disk."
+        ),
+        "unknown:zero-filled": "Sampled regions are entirely zero bytes.",
+        "unknown:empty": "Zero-length files.",
+        "unknown:unrecognized": (
+            "Contains structure (not random) but matches no known format. "
+            "Worth a manual look."
+        ),
+    }
+    by_group: dict[str, list[Record]] = {}
+    for r in unknowns:
+        by_group.setdefault(r.group or "unknown:unrecognized", []).append(r)
+
+    summary_rows = "\n".join(
+        f"<tr><td>{_esc(g)}</td><td>{len(rs)}</td><td>{_esc(explain.get(g, ''))}</td></tr>"
+        for g, rs in sorted(by_group.items(), key=lambda kv: -len(kv[1]))
     )
+    parts = [
+        "<p>Files of unknown type are never given a guessed extension. Their proposed "
+        "name is the original name plus a <code>.___</code> marker.</p>",
+        "<table class=\"unknown-groups\">"
+        "<thead><tr><th>Group</th><th>Files</th><th>Meaning</th></tr></thead>"
+        f"<tbody>{summary_rows}</tbody></table>",
+    ]
+    for g, rs in sorted(by_group.items(), key=lambda kv: -len(kv[1])):
+        rows = "\n".join(
+            f"<tr><td>{_esc(r.src)}</td><td>{r.size}</td><td>{_esc(r.proposed or '')}</td></tr>"
+            for r in rs
+        )
+        parts.append(
+            f"<h3>{_esc(g)} ({len(rs)})</h3>"
+            "<table class=\"unknowns\">"
+            "<thead><tr><th>Source path</th><th>Size</th><th>Proposed</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table>"
+        )
+    return "\n".join(parts)
 
 
 def _render_errors(records: list[Record]) -> str:

@@ -11,10 +11,11 @@ Detection never reads more than a bounded header/tail window.
 
 from __future__ import annotations
 
+import math
 import zipfile
 from pathlib import Path
 
-from . import inventory, types
+from . import inventory, isobmff, types
 from .log import Progress
 
 _HEAD = 8192  # bytes read from the front for signature + structure probes
@@ -255,7 +256,71 @@ def detect(path: Path) -> tuple[str, float]:
     if _looks_text(head):
         return _sniff_text_subtype(head)
 
+    # Last resort for QuickTime/MP4: the first clusters were lost but the
+    # ``moov`` atom (iPhones write it at the END of the file) survived.
+    # Matched by a strict 12-byte signature, so random data can't trigger it.
+    try:
+        size = path.stat().st_size
+    except OSError:
+        size = 0
+    moov = isobmff.find_moov_in_file(str(path), size) if size >= 128 else None
+    if moov is not None:
+        return isobmff.classify_moov(moov)
+
     return types.UNKNOWN, 0.0
+
+
+# Groups assigned to files whose type could not be determined. They let the
+# proposer/report treat "this is noise" differently from "format we don't
+# know", and never imply a file type.
+GROUP_EMPTY = "unknown:empty"
+GROUP_ZERO = "unknown:zero-filled"
+GROUP_RANDOM = "unknown:random"
+GROUP_OTHER = "unknown:unrecognized"
+
+_RANDOM_ENTROPY = 7.9  # bits/byte; real random data scores ~7.98 on 8 KiB
+
+
+def _entropy(data: bytes) -> float:
+    if not data:
+        return 0.0
+    counts = [0] * 256
+    for b in data:
+        counts[b] += 1
+    n = len(data)
+    return -sum((c / n) * math.log2(c / n) for c in counts if c)
+
+
+def unknown_group(path: Path, size: int | None = None) -> str:
+    """Classify *why* a file could not be typed.
+
+    ``unknown:random`` requires the head, middle AND tail samples to all look
+    like random data (entropy >= 7.9 bits/byte): such a file carries no
+    recognizable structure or metadata anywhere we looked.
+    """
+    if size is None:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return GROUP_OTHER
+    if size == 0:
+        return GROUP_EMPTY
+    samples: list[bytes] = []
+    try:
+        with path.open("rb") as fh:
+            for off in (0, max(0, size // 2 - _HEAD // 2), max(0, size - _HEAD)):
+                fh.seek(off)
+                samples.append(fh.read(_HEAD))
+    except OSError:
+        return GROUP_OTHER
+    samples = [s for s in samples if s]
+    if not samples:
+        return GROUP_EMPTY
+    if all(s.count(0) == len(s) for s in samples):
+        return GROUP_ZERO
+    if all(len(s) >= 1024 and _entropy(s) >= _RANDOM_ENTROPY for s in samples):
+        return GROUP_RANDOM
+    return GROUP_OTHER
 
 
 def run(work_dir: str, *, force: bool = False, limit: int | None = None) -> int:
@@ -279,6 +344,9 @@ def run(work_dir: str, *, force: bool = False, limit: int | None = None) -> int:
         rec.mime = types.mime_for(type_id)
         rec.ext = types.ext_for(type_id)
         rec.id_confidence = round(conf, 3)
+        rec.group = (
+            unknown_group(Path(rec.src), rec.size) if type_id == types.UNKNOWN else ""
+        )
         rec.status = inventory.STATUS_IDENTIFIED
         n += 1
         progress.tick()

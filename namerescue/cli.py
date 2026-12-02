@@ -118,7 +118,8 @@ def main(argv: list[str] | None = None) -> int:
         counts = propose.run(args.work, out=args.out)
         print(
             f"propose: {counts['proposed']} proposed "
-            f"({counts['floor']} floor-named), {counts['duplicates']} duplicate(s)"
+            f"({counts['floor']} floor-named, {counts['unknown']} unknown-type "
+            f"kept as original name + marker), {counts['duplicates']} duplicate(s)"
         )
         return 0
 

@@ -20,6 +20,13 @@ wma  = "{artist} - {title}"
 # their extractors emit fully-formed candidate names (e.g.
 # "2019-03-12 Board minutes"), which the proposer uses directly.
 
+[unknown]
+# Files whose type cannot be determined (random-looking, zero-filled, empty,
+# unrecognized) are never given a guessed extension. They keep their original
+# name + original extension (an unverified hint) followed by this marker,
+# e.g. IMG_0001.MOV -> IMG_0001.MOV.___
+suffix = ".___"
+
 [assist]
 # Used only by the optional WP-10 'assist' stage. Set at implementation
 # time to the cheapest current small Anthropic model.

@@ -5,9 +5,14 @@ template when all its fields are present), sanitize, add the correct
 extension, and resolve collisions. Exact-duplicate content (same sha256) is
 renamed only once; later copies are marked ``duplicate_of`` / skipped.
 
+Files whose type could not be determined are never given a generated name or
+a guessed extension: they keep their original name (original extension
+included, as an unverified hint) plus a ``.___`` marker, and are tagged with
+a ``group`` explaining why (random-looking, zero-filled, empty, other).
+
 Output: the inventory is updated with ``proposed`` names, and a reviewable
-``plan.csv`` (columns: id, src, proposed, action, confidence, source) is
-written for the user to edit before ``apply``.
+``plan.csv`` (columns: id, src, proposed, action, confidence, source, group)
+is written for the user to edit before ``apply``.
 """
 
 from __future__ import annotations
@@ -17,10 +22,14 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import inventory
+from . import inventory, types
 from .config import load_config
 from .inventory import Record
 from .sanitize import sanitize_stem
+
+# Marker appended to files whose type could not be determined (configurable
+# via ``[unknown] suffix`` in config.toml).
+UNKNOWN_SUFFIX = ".___"
 
 # Template placeholder: {field} or {field:0Nd} (zero-padded int).
 _FIELD_RE = re.compile(r"\{(\w+)(?::0(\d+)d)?\}")
@@ -57,9 +66,17 @@ def _floor_name(rec: Record) -> str:
     return f"{rec.type} {date} {rec.id}"
 
 
-def _unique(stem: str, ext: str, target_dir: Path, used: set[str]) -> str:
-    """Return a filename unique within ``used`` and on disk in ``target_dir``."""
+def _unique(
+    stem: str, ext: str, target_dir: Path, used: set[str], own_name: str = ""
+) -> str:
+    """Return a filename unique within ``used`` and on disk in ``target_dir``.
+
+    ``own_name`` (lower-case) is the file's *current* name: it may exist on
+    disk without being a collision, because the file would simply keep it.
+    """
     def taken(name: str) -> bool:
+        if name.lower() == own_name:
+            return name.lower() in used
         return name.lower() in used or (target_dir / name).exists()
 
     base = f"{stem}{ext}"
@@ -90,7 +107,9 @@ def run(work_dir: str, *, out: str | None = None) -> dict[str, int]:
     # apply re-checks against the real destination too.
     used_by_dir: dict[str, set[str]] = {}
 
-    counts = {"proposed": 0, "duplicates": 0, "floor": 0, "skipped": 0}
+    unknown_suffix: str = cfg.get("unknown", {}).get("suffix", UNKNOWN_SUFFIX)
+
+    counts = {"proposed": 0, "duplicates": 0, "floor": 0, "skipped": 0, "unknown": 0}
 
     for rec in records:
         # Only records that have been analyzed (or already proposed, on a
@@ -112,6 +131,28 @@ def run(work_dir: str, *, out: str | None = None) -> dict[str, int]:
             counts["duplicates"] += 1
             continue
         seen_hash[rec.sha256] = rec.id
+
+        if rec.type == types.UNKNOWN:
+            # No type was detected, so no extension may be claimed. Keep the
+            # original name -- including its original extension, which is
+            # only an unverified hint -- and append a marker: IMG_1.MOV ->
+            # IMG_1.MOV.___ (never a generated name, never a guessed type).
+            target_dir = Path(rec.src).parent
+            dir_str = target_dir.as_posix()
+            current = Path(rec.src).name
+            base = current
+            if base.lower().endswith(unknown_suffix.lower()):
+                base = base[: -len(unknown_suffix)]
+            safe = sanitize_stem(
+                base, dir_len=len(dir_str) + 1, ext_len=len(unknown_suffix), fallback="unnamed"
+            )
+            used = used_by_dir.setdefault(dir_str, set())
+            rec.proposed = _unique(safe, unknown_suffix, target_dir, used, current.lower())
+            rec.status = inventory.STATUS_PROPOSED
+            rec.evidence = {**rec.evidence, "_proposal_source": rec.group or "unknown"}
+            counts["unknown"] += 1
+            counts["proposed"] += 1
+            continue
 
         # Choose the raw stem: template > best candidate > floor name.
         stem_source = "floor"
@@ -150,15 +191,17 @@ def _write_plan(plan_path: Path, records: list[Record]) -> None:
     plan_path.parent.mkdir(parents=True, exist_ok=True)
     with plan_path.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["id", "src", "proposed", "action", "confidence", "source"])
+        writer.writerow(["id", "src", "proposed", "action", "confidence", "source", "group"])
         for rec in records:
             if rec.status == inventory.STATUS_SKIPPED and rec.duplicate_of:
                 writer.writerow([rec.id, rec.src, "", "skip",
-                                 "", f"duplicate_of:{rec.duplicate_of}"])
+                                 "", f"duplicate_of:{rec.duplicate_of}", rec.group])
                 continue
             if not rec.proposed:
                 continue
             best = _best_candidate(rec)
             conf = best["confidence"] if best else 0.0
             src_prov = rec.evidence.get("_proposal_source", "")
-            writer.writerow([rec.id, rec.src, rec.proposed, "rename", conf, src_prov])
+            writer.writerow(
+                [rec.id, rec.src, rec.proposed, "rename", conf, src_prov, rec.group]
+            )

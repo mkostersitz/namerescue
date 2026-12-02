@@ -118,7 +118,7 @@ only proposed once — the rest are marked as duplicates and left alone.
 
 This writes `plan.csv` in the work directory — **open it in a
 spreadsheet and review it before applying.** Columns: `id, src, proposed,
-action, confidence, source`.
+action, confidence, source, group`.
 
 - Edit `proposed` to change a name.
 - Set `action` to `skip` on any row to leave that file untouched.
@@ -258,9 +258,23 @@ exactly what evidence each type's extractor looks for.
 ## Troubleshooting
 
 - **A file stayed `unknown`.** Its content didn't match any known type
-  signature — it may be genuinely corrupt beyond recovery, or a format
-  not yet covered. It still gets scanned and gets a safe fallback name if
-  proposed; nothing blocks the rest of the batch.
+  signature. NameRescue never guesses a type or extension for these:
+  they keep their original name **and original extension (as an
+  unverified hint)** plus a `.___` marker, e.g. `IMG_0001.MOV` →
+  `IMG_0001.MOV.___`, so they are easy to find and group. The `group`
+  column in `plan.csv` (and the "Unknown files" section of `report.html`)
+  says why: `unknown:random` (high-entropy: encrypted/scrambled/compressed
+  data — nothing to recover), `unknown:zero-filled`, `unknown:empty`, or
+  `unknown:unrecognized`. Change the marker with `[unknown] suffix` in
+  `config.toml`.
+- **A damaged `.MOV` was recovered after all.** iPhone movies keep their
+  metadata (`moov`) at the end of the file; when the start of the file is
+  lost but that atom survives, `identify` finds it by signature, types the
+  file as `mov`/`mp4`, and the video extractor names it from the Apple
+  QuickTime tags (local creation time, iPhone model, Live Photo flag), e.g.
+  `2019-03-12 14.02.11 iPhone 12 Pro Live Photo.mov`. To pick this up on an
+  existing work directory, re-run `identify`, `analyze`, `propose`, `report`
+  (files already typed `unknown` are re-examined automatically).
 - **A proposed name looks wrong.** Check `evidence` in
   `inventory.jsonl` for that record's `id` — it shows exactly what was
   extracted and why. Edit the row in `plan.csv` before applying, or edit

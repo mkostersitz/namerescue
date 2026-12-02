@@ -17,6 +17,10 @@ Strategies (see docs/extractors/video.md for details):
   time gives a camera-clip name (High); duration/size/codec always yield a
   Low technical descriptor. ``mdat`` with no reachable ``moov`` is treated
   as truncated/damaged.
+  Apple/QuickTime ``moov/meta`` (``keys`` + ``ilst``) adds the iPhone
+  model, local-time ``creationdate``, Live Photo marker/content identifier
+  and GPS; when the file head is lost, ``moov`` is recovered by its strict
+  ``moov``+``mvhd`` signature (``core/isobmff.py``).
 * mkv -- EBML walk restricted to ``Segment > Info`` (Clusters, the bulk
   media data, are never descended into): ``Title``, ``DateUTC``,
   ``MuxingApp``.
@@ -32,10 +36,12 @@ of raising -- corrupt/hostile input is the normal case for this extractor.
 
 from __future__ import annotations
 
+import re
 import struct
 from datetime import datetime, timedelta
 from typing import BinaryIO
 
+from ..core import isobmff
 from ..core.plugin import BAND_HIGH, BAND_LOW, Evidence, Extractor, NameCandidate
 
 _HEAD_CAP = 8 * 1024 * 1024
@@ -314,11 +320,129 @@ def _find_moov_in_tail(tail: bytes) -> bytes | None:
         search_from = idx + 1
 
 
+_APPLE_KEY_PREFIX = "com.apple.quicktime."
+_APPLE_YEAR_RANGE = (1995, 2100)
+_CREATIONDATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})")
+_ISO6709_RE = re.compile(r"^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)")
+_MAX_META_ITEMS = 256
+
+
+def _decode_meta_value(type_indicator: int, raw: bytes) -> str | None:
+    """Decode the value of a QuickTime metadata ``data`` atom."""
+    if type_indicator == 1:  # UTF-8
+        text = raw.decode("utf-8", "replace").strip("\x00").strip()
+        return text or None
+    if type_indicator in (21, 22) and 0 < len(raw) <= 8:  # signed / unsigned BE int
+        return str(int.from_bytes(raw, "big", signed=(type_indicator == 21)))
+    if type_indicator == 23 and len(raw) == 4:  # float32
+        return f"{struct.unpack('>f', raw)[0]:g}"
+    if type_indicator == 0 and raw:  # "implicit": keep only if clean text
+        try:
+            text = raw.decode("utf-8").strip("\x00").strip()
+        except UnicodeDecodeError:
+            return None
+        return text if text.isprintable() and text else None
+    return None
+
+
+def _parse_apple_meta(meta: bytes) -> dict[str, str]:
+    """Parse a QuickTime ``meta`` atom (``hdlr`` + ``keys`` + ``ilst``) into
+    ``{key_name: value}``. Handles both the QuickTime layout (children start
+    immediately) and the ISO layout (4-byte version/flags first). Tolerates
+    truncation; never raises."""
+    if len(meta) < 8:
+        return {}
+    body = meta if meta[4:8] == b"hdlr" else meta[4:]
+
+    keys: list[str] = []
+    ilst: bytes | None = None
+    for btype, payload, _complete in _iter_boxes(body, max_boxes=64):
+        if btype == "keys" and not keys:
+            r = _Reader(payload)
+            r.skip(4)  # version + flags
+            count = r.u32() or 0
+            for _ in range(min(count, _MAX_META_ITEMS)):
+                size = r.u32()
+                if size is None or size < 8:
+                    break
+                ns = r.read(4)
+                name = r.read(size - 8)
+                if ns is None or name is None:
+                    break
+                keys.append(name.decode("utf-8", "replace").strip("\x00"))
+        elif btype == "ilst" and ilst is None:
+            ilst = payload
+    if not keys or ilst is None:
+        return {}
+
+    out: dict[str, str] = {}
+    for item_id, item_payload, _c in _iter_boxes(ilst, max_boxes=_MAX_META_ITEMS):
+        # Item "type" is the 1-based big-endian index into the keys table,
+        # but _iter_boxes decoded it as latin-1 text.
+        idx = int.from_bytes(item_id.encode("latin-1"), "big")
+        if not 1 <= idx <= len(keys):
+            continue
+        for dtype, dpayload, dcomplete in _iter_boxes(item_payload, max_boxes=8):
+            if dtype != "data" or len(dpayload) < 8:
+                continue
+            if not dcomplete:
+                continue
+            indicator = int.from_bytes(dpayload[0:4], "big") & 0xFFFFFF
+            value = _decode_meta_value(indicator, dpayload[8:])
+            if value is not None:
+                out.setdefault(keys[idx - 1], value)
+            break
+    return out
+
+
+def _apple_local_datetime(value: str | None) -> datetime | None:
+    """``com.apple.quicktime.creationdate`` is local wall-clock time plus a
+    UTC offset ("2019-03-12T14:02:11-0700"). Keep the wall-clock part: that
+    is the time the person saw on their phone."""
+    if not value:
+        return None
+    m = _CREATIONDATE_RE.match(value.strip())
+    if not m:
+        return None
+    try:
+        dt = datetime(*(int(g) for g in m.groups()))
+    except ValueError:
+        return None
+    if not _APPLE_YEAR_RANGE[0] <= dt.year <= _APPLE_YEAR_RANGE[1]:
+        return None
+    return dt
+
+
+def _apple_fields(meta: dict[str, str]) -> dict[str, str]:
+    """Reduce the raw QuickTime key table to the handful of fields we use."""
+    def get(name: str) -> str | None:
+        return meta.get(_APPLE_KEY_PREFIX + name)
+
+    out: dict[str, str] = {}
+    for src, dst in (("make", "make"), ("model", "model"), ("software", "software")):
+        v = get(src)
+        if v:
+            out[dst] = v
+    cid = get("content.identifier")
+    if cid:
+        out["content_identifier"] = cid
+        out["live_photo"] = "yes"
+    elif get("live-photo-info") is not None or get("still-image-time") is not None:
+        out["live_photo"] = "yes"
+    loc = get("location.ISO6709")
+    if loc:
+        m = _ISO6709_RE.match(loc)
+        if m:
+            out["location"] = f"{float(m.group(1)):.5f},{float(m.group(2)):.5f}"
+    return out
+
+
 def _mp4_evidence(head: bytes, tail: bytes) -> Evidence:
     ev = Evidence()
     saw_ftyp = False
     saw_mdat = False
     moov_payload: bytes | None = None
+    moov_by_signature = False
 
     for btype, payload, complete in _iter_boxes(head):
         if btype == "ftyp":
@@ -331,6 +455,13 @@ def _mp4_evidence(head: bytes, tail: bytes) -> Evidence:
     if moov_payload is None and tail:
         moov_payload = _find_moov_in_tail(tail)
 
+    if moov_payload is None and not saw_ftyp:
+        # The file head is gone or scrambled (typical for recovered iPhone
+        # MOVs) but the metadata atom may have survived: find it by its
+        # strict signature rather than by walking boxes from byte 0.
+        moov_payload = isobmff.find_moov(head) or (isobmff.find_moov(tail) if tail else None)
+        moov_by_signature = moov_payload is not None
+
     if not saw_ftyp and not saw_mdat and moov_payload is None:
         return ev  # nothing recognizable at all
 
@@ -338,8 +469,16 @@ def _mp4_evidence(head: bytes, tail: bytes) -> Evidence:
     dt = duration_s = None
     width = height = None
     codec = None
+    apple: dict[str, str] = {}
+    apple_dt: datetime | None = None
 
     if moov_payload is not None:
+        meta_payload, _ = _find_first_box(moov_payload, "meta")
+        if meta_payload is not None:
+            raw_meta = _parse_apple_meta(meta_payload)
+            apple = _apple_fields(raw_meta)
+            apple_dt = _apple_local_datetime(raw_meta.get(_APPLE_KEY_PREFIX + "creationdate"))
+
         mvhd_payload, _ = _find_first_box(moov_payload, "mvhd")
         if mvhd_payload is not None:
             dt, duration_s = _parse_mvhd(mvhd_payload)
@@ -368,13 +507,30 @@ def _mp4_evidence(head: bytes, tail: bytes) -> Evidence:
         ev.candidates.append(
             NameCandidate(name=title[:_STEM_MAX], confidence=BAND_HIGH + 0.05, source="mp4-udta-title")
         )
-    elif dt is not None:
+    if apple_dt is not None:
+        # Apple/QuickTime creation date is local wall-clock time, which is
+        # what the person saw on their phone -- better than mvhd (UTC-ish).
+        label = apple.get("model") or ("iPhone video" if apple.get("make") == "Apple" else "video")
+        parts = [f"{apple_dt:%Y-%m-%d %H.%M.%S}", label]
+        if apple.get("live_photo"):
+            parts.append("Live Photo")
+        ev.candidates.append(
+            NameCandidate(
+                name=" ".join(parts)[:_STEM_MAX],
+                confidence=BAND_HIGH + 0.03,
+                source="mov-apple-creationdate",
+            )
+        )
+        ev.fields["date"] = apple_dt.strftime("%Y-%m-%d %H:%M:%S")
+    elif not title and dt is not None:
         name = f"{dt:%Y-%m-%d %H.%M.%S} video"
         ev.candidates.append(
             NameCandidate(name=name, confidence=BAND_HIGH + 0.02, source="mp4-creation-time")
         )
 
-    if dt is not None:
+    ev.fields.update(apple)
+
+    if dt is not None and "date" not in ev.fields:
         ev.fields["date"] = dt.strftime("%Y-%m-%d %H:%M:%S")
     if duration_s is not None:
         ev.fields["duration_s"] = str(int(duration_s))
@@ -390,8 +546,8 @@ def _mp4_evidence(head: bytes, tail: bytes) -> Evidence:
     descriptor = _format_descriptor(date_str, duration_s, width, height, codec)
     ev.candidates.append(NameCandidate(name=descriptor, confidence=BAND_LOW + 0.1, source="mp4-descriptor"))
 
-    if saw_mdat and moov_payload is None:
-        ev.damaged = True
+    if (saw_mdat and moov_payload is None) or moov_by_signature:
+        ev.damaged = True  # no intact head, or metadata recovered by signature
 
     return ev
 

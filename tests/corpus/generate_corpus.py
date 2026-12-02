@@ -331,7 +331,7 @@ def _clean_item_specs() -> list[tuple[Builder, str, str, str]]:
     # -- unknown / floor --
     add(
         lambda p: _shared_random_bytes(p, 2048, seed=777),
-        "unknown", "unknown", "floor",
+        "unknown", ".___", "floor",  # unknown type -> original name + ".___" marker
     )
 
     # -- duplicate pairs (identical content, different misleading names) --
