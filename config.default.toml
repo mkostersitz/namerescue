@@ -20,6 +20,21 @@ wma  = "{artist} - {title}"
 # their extractors emit fully-formed candidate names (e.g.
 # "2019-03-12 Board minutes"), which the proposer uses directly.
 
+[unknown]
+# Files whose type cannot be determined (random-looking, zero-filled, empty,
+# unrecognized) are never given a guessed extension. They keep their original
+# name + original extension (an unverified hint) followed by this marker,
+# e.g. IMG_0001.MOV -> IMG_0001.MOV.___
+suffix = ".___"
+
+[layout]
+# Where apply puts files: <base>/<type>/<original sub-folders>/<name>.
+# <base> is --dest (copy mode) or the scanned root (rename mode). Unknown
+# files go to unknown/<reason>/. Set both to false (or use `propose --flat`)
+# to keep files where they are / copy flat.
+group_by_type = true
+keep_structure = true
+
 [assist]
 # Used only by the optional WP-10 'assist' stage. Set at implementation
 # time to the cheapest current small Anthropic model.

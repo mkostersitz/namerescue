@@ -26,11 +26,11 @@ def _hash_all(dir_: Path) -> dict[str, str]:
     return {p.name: _sha256(p) for p in dir_.iterdir() if p.is_file()}
 
 
-def _run_pipeline_through_propose(src_dir: Path, work_dir: Path) -> None:
+def _run_pipeline_through_propose(src_dir: Path, work_dir: Path, *, flat: bool = False) -> None:
     assert scan.run(str(src_dir), str(work_dir)) >= 1
     identify.run(str(work_dir))
     analyze.run(str(work_dir))
-    propose.run(str(work_dir))
+    propose.run(str(work_dir), flat=flat)
 
 
 def _build_small_tree(src_dir: Path) -> None:
@@ -135,7 +135,7 @@ def test_copy_mode_leaves_originals_untouched_and_undo_removes_copies(tmp_path: 
     assert _hash_all(src_dir) == hashes_before
 
     # Copies exist in dest with new names.
-    copy_names = sorted(p.name for p in dest_dir.iterdir())
+    copy_names = sorted(p.name for p in dest_dir.rglob("*") if p.is_file())
     assert len(copy_names) == apply_counts["applied"]
     assert set(copy_names).isdisjoint(original_names)
 
@@ -159,7 +159,7 @@ def test_apply_resumes_without_double_rename_after_partial_journal(tmp_path: Pat
     src_dir = tmp_path / "src"
     work_dir = tmp_path / "work"
     _build_small_tree(src_dir)
-    _run_pipeline_through_propose(src_dir, work_dir)
+    _run_pipeline_through_propose(src_dir, work_dir, flat=True)
 
     plan_path = work_dir / "plan.csv"
     with plan_path.open(newline="", encoding="utf-8") as fh:

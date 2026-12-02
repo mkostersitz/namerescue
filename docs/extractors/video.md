@@ -50,6 +50,29 @@ codec muxer`.
   iteration stops, since the next sibling's offset can no longer be
   trusted.
 
+### Apple / QuickTime metadata (iPhone MOV, Live Photos)
+
+* `moov/meta` is parsed as a QuickTime metadata atom: `hdlr` (`mdta`),
+  `keys` (reverse-DNS names) and `ilst` (items whose type is the 1-based
+  index into `keys`, each holding a `data` atom: type indicator, locale,
+  value). Both the QuickTime layout and the ISO layout (leading
+  version/flags) are accepted; truncated tables yield what was readable.
+* Keys used: `com.apple.quicktime.creationdate` (**local** wall-clock time
+  plus UTC offset — the time shown on the phone, preferred over the
+  UTC-ish `mvhd` time), `make`, `model`, `software`, `location.ISO6709`
+  (fields only, never in the name), `content.identifier` (the UUID that
+  pairs a Live Photo video with its still; kept as field
+  `content_identifier` for future pairing), `still-image-time` /
+  `live-photo-info` (Live Photo marker).
+* Name: `YYYY-MM-DD HH.MM.SS {model}[ Live Photo]` (High, 0.88, source
+  `mov-apple-creationdate`); an authored `udta` title still outranks it.
+  Dates outside 1995–2100 are ignored.
+* **Recovered files without a head:** when no `ftyp` is found and no
+  `moov` is reachable by walking, `moov` is located by its strict
+  signature (`moov` followed by an `mvhd` child of exactly 108/120 bytes,
+  see `namerescue/core/isobmff.py`) in the head/tail windows. Such files
+  are flagged `damaged`.
+
 ### mkv specifics
 
 EBML walking only ever descends `Segment -> Info`; if something before

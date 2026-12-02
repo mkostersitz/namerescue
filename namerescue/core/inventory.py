@@ -47,6 +47,14 @@ class Record:
     proposed: str | None = None
     duplicate_of: str | None = None
     status: str = STATUS_SCANNED
+    # Why a file could not be typed, e.g. "unknown:random" (see identify).
+    # Empty for identified files. Older inventories simply lack this field.
+    group: str = ""
+    # Directory that was scanned to find this file (``scan`` records it) and
+    # the destination sub-folder chosen by ``propose`` (relative, POSIX).
+    # Older inventories lack both; consumers fall back gracefully.
+    src_root: str = ""
+    dest_dir: str = ""
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Record":

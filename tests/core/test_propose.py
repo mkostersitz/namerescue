@@ -197,7 +197,8 @@ def test_duplicate_plan_csv_marks_skip_action(tmp_path: Path) -> None:
         rows = list(csv.DictReader(fh))
     assert rows[0] == {
         "id": "aaaa1111", "src": f"{same_dir}/FILE0001.CHK", "proposed": "Original.docx",
-        "action": "rename", "confidence": "0.9", "source": "test",
+        "action": "rename", "confidence": "0.9", "source": "test", "group": "",
+        "dest_dir": "docx", "root": same_dir,
     }
     dup_row = rows[1]
     assert dup_row["action"] == "skip"

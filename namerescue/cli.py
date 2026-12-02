@@ -48,6 +48,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_pr = sub.add_parser("propose", help="build proposals and write plan.csv")
     _add_common(p_pr)
     p_pr.add_argument("--out", default=None, help="plan.csv output path")
+    p_pr.add_argument(
+        "--flat", action="store_true",
+        help="do not group files into type folders / keep the original folder structure",
+    )
 
     p_ap = sub.add_parser("apply", help="execute a rename plan (journaled)")
     p_ap.add_argument("--plan", required=True, help="plan.csv path")
@@ -115,10 +119,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "propose":
         from .core import propose
 
-        counts = propose.run(args.work, out=args.out)
+        counts = propose.run(args.work, out=args.out, flat=args.flat)
         print(
             f"propose: {counts['proposed']} proposed "
-            f"({counts['floor']} floor-named), {counts['duplicates']} duplicate(s)"
+            f"({counts['floor']} floor-named, {counts['unknown']} unknown-type "
+            f"kept as original name + marker), {counts['duplicates']} duplicate(s)"
         )
         return 0
 

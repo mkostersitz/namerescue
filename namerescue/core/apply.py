@@ -8,8 +8,13 @@ Safety model:
   filesystem state and only performs work not yet done.
 - Nothing is ever overwritten. Destination collisions are resolved with a
   numeric suffix; ``undo`` refuses to move a file back onto an occupied path.
-- ``--mode rename`` moves in place; ``--mode copy`` copies to ``--dest``
+- ``--mode rename`` moves files; ``--mode copy`` copies to ``--dest``
   leaving originals untouched (safest for first runs).
+- If plan.csv has a ``dest_dir`` column (written by ``propose``: a type
+  folder plus the original sub-path), files go to ``<base>/<dest_dir>/``
+  where ``<base>`` is ``--dest`` (copy) or the row's scan ``root`` (rename).
+  ``dest_dir`` is re-sanitized and can never escape the base. Plans without
+  the column behave as before (rename in place / flat copy).
 """
 
 from __future__ import annotations
@@ -24,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from . import inventory
-from .sanitize import sanitize_stem
+from .sanitize import sanitize_rel_dir, sanitize_stem
 
 _log = logging.getLogger("namerescue")
 
@@ -124,7 +129,17 @@ def run(
     for row in rows:
         rid = row["id"]
         src = Path(row["src"])
-        target_dir = dest_root if dest_root is not None else src.parent
+        rel_dir = sanitize_rel_dir(row.get("dest_dir") or "")
+        if dest_root is not None:
+            base_dir = dest_root
+        else:
+            root = (row.get("root") or "").strip()
+            # Rename mode needs a known root to place files below; without
+            # one (old plans) keep the file where it is.
+            base_dir = Path(root) if root and rel_dir else src.parent
+            if not (root and rel_dir):
+                rel_dir = ""
+        target_dir = base_dir / rel_dir if rel_dir else base_dir
         used = used_by_dir.setdefault(target_dir.as_posix(), set())
 
         prior = journal.get(rid)
@@ -151,9 +166,11 @@ def run(
             _append_journal(
                 journal_path,
                 {"id": rid, "src": src.as_posix(), "dest": dest_p.as_posix(),
-                 "op": op, "ts": datetime.now().isoformat(timespec="seconds")},
+                 "op": op, "base": base_dir.as_posix(),
+                 "ts": datetime.now().isoformat(timespec="seconds")},
             )
         try:
+            dest_p.parent.mkdir(parents=True, exist_ok=True)
             if op == "copy":
                 shutil.copy2(src, dest_p)
             else:
@@ -166,6 +183,21 @@ def run(
 
     _update_inventory_status(plan.parent, {r["id"] for r in rows})
     return counts
+
+
+def _prune_empty_dirs(start: Path, base: Path | None) -> None:
+    """Remove now-empty directories from ``start`` upward, never touching
+    ``base`` itself or anything outside it. ``rmdir`` only succeeds on empty
+    directories, so nothing with content can be lost."""
+    if base is None:
+        return
+    cur = start
+    while cur != base and base in cur.parents:
+        try:
+            cur.rmdir()
+        except OSError:
+            return
+        cur = cur.parent
 
 
 def _update_inventory_status(work_dir: Path, applied_ids: set[str]) -> None:
@@ -181,6 +213,11 @@ def _update_inventory_status(work_dir: Path, applied_ids: set[str]) -> None:
             changed = True
     if changed:
         inventory.write_records(inv_path, records)
+
+
+def _entry_base(entry: dict[str, Any]) -> Path | None:
+    base = entry.get("base")
+    return Path(base) if base else None
 
 
 def undo(journal_path: str, *, yes: bool = False) -> dict[str, int]:
@@ -212,12 +249,15 @@ def undo(journal_path: str, *, yes: bool = False) -> dict[str, int]:
                                  extra={"record_id": entry["id"], "stage": "undo"})
                     counts["skipped"] += 1
                     continue
+                src.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(dest, src)
                 counts["undone"] += 1
+                _prune_empty_dirs(dest.parent, _entry_base(entry))
             else:  # copy: remove the copied file, original untouched
                 if dest.exists():
                     dest.unlink()
                     counts["undone"] += 1
+                    _prune_empty_dirs(dest.parent, _entry_base(entry))
                 else:
                     counts["skipped"] += 1
         except OSError as exc:

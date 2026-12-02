@@ -118,7 +118,29 @@ only proposed once — the rest are marked as duplicates and left alone.
 
 This writes `plan.csv` in the work directory — **open it in a
 spreadsheet and review it before applying.** Columns: `id, src, proposed,
-action, confidence, source`.
+action, confidence, source, group, dest_dir, root`.
+
+**Folder layout.** Files are not just renamed — they are sorted into
+folders named after their detected type, with the original folder
+structure kept underneath when it is known (relative to the directory you
+scanned):
+
+```
+<base>/docx/recup_dir.1/2019/2019-03-12 Board minutes.docx
+<base>/mov/2019-03-12 14.02.11 iPhone 12 Pro Live Photo.mov
+<base>/unknown/random/IMG_0001.MOV.___
+```
+
+`<base>` is `--dest` for `apply --mode copy`, or the scanned root for
+`--mode rename` (files are moved into the new sub-folders). The folder is
+the `dest_dir` column (relative to the base) and is editable like any other
+column; it is re-sanitized on apply and can never point outside the base.
+If the scanned tree is flat (as for many recovery tools), there is simply
+no structure underneath the type folder. Use `propose --flat` — or set
+`[layout] group_by_type = false` / `keep_structure = false` in
+`config.toml` — to keep files where they are / copy flat. `undo` also
+removes the empty folders `apply` created. Plans from older versions (no
+`dest_dir` column) behave as before.
 
 - Edit `proposed` to change a name.
 - Set `action` to `skip` on any row to leave that file untouched.
@@ -258,9 +280,23 @@ exactly what evidence each type's extractor looks for.
 ## Troubleshooting
 
 - **A file stayed `unknown`.** Its content didn't match any known type
-  signature — it may be genuinely corrupt beyond recovery, or a format
-  not yet covered. It still gets scanned and gets a safe fallback name if
-  proposed; nothing blocks the rest of the batch.
+  signature. NameRescue never guesses a type or extension for these:
+  they keep their original name **and original extension (as an
+  unverified hint)** plus a `.___` marker, e.g. `IMG_0001.MOV` →
+  `IMG_0001.MOV.___`, so they are easy to find and group. The `group`
+  column in `plan.csv` (and the "Unknown files" section of `report.html`)
+  says why: `unknown:random` (high-entropy: encrypted/scrambled/compressed
+  data — nothing to recover), `unknown:zero-filled`, `unknown:empty`, or
+  `unknown:unrecognized`. Change the marker with `[unknown] suffix` in
+  `config.toml`.
+- **A damaged `.MOV` was recovered after all.** iPhone movies keep their
+  metadata (`moov`) at the end of the file; when the start of the file is
+  lost but that atom survives, `identify` finds it by signature, types the
+  file as `mov`/`mp4`, and the video extractor names it from the Apple
+  QuickTime tags (local creation time, iPhone model, Live Photo flag), e.g.
+  `2019-03-12 14.02.11 iPhone 12 Pro Live Photo.mov`. To pick this up on an
+  existing work directory, re-run `identify`, `analyze`, `propose`, `report`
+  (files already typed `unknown` are re-examined automatically).
 - **A proposed name looks wrong.** Check `evidence` in
   `inventory.jsonl` for that record's `id` — it shows exactly what was
   extracted and why. Edit the row in `plan.csv` before applying, or edit
