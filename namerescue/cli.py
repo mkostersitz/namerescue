@@ -45,9 +45,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_an.add_argument("--limit", type=int, default=None)
     p_an.add_argument("--workers", type=int, default=1)
 
+    p_dd = sub.add_parser(
+        "dedupe", help="report exact-duplicate groups and write duplicates.csv (read-only)"
+    )
+    _add_common(p_dd)
+    p_dd.add_argument("--out", default=None, help="duplicates.csv output path")
+
     p_pr = sub.add_parser("propose", help="build proposals and write plan.csv")
     _add_common(p_pr)
     p_pr.add_argument("--out", default=None, help="plan.csv output path")
+    p_pr.add_argument(
+        "--duplicates", choices=("skip", "quarantine"), default=None,
+        help="exact duplicates: 'skip' (default) leaves them alone; 'quarantine' "
+             "moves/copies them under a _duplicates folder",
+    )
     p_pr.add_argument(
         "--flat", action="store_true",
         help="do not group files into type folders / keep the original folder structure",
@@ -116,10 +127,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"analyze: {analyzed} analyzed, {errors} error(s)")
         return 2 if errors else 0
 
+    if args.command == "dedupe":
+        from .core import dedupe
+
+        d = dedupe.run(args.work, out=args.out)
+        print(
+            f"dedupe: {d['groups']} duplicate group(s), {d['redundant']} redundant file(s) "
+            f"of {d['records']}, {d['reclaimable_bytes'] / 1024 ** 3:.2f} GiB reclaimable "
+            "(nothing was moved or deleted)"
+        )
+        return 0
+
     if args.command == "propose":
         from .core import propose
 
-        counts = propose.run(args.work, out=args.out, flat=args.flat)
+        counts = propose.run(
+            args.work, out=args.out, flat=args.flat, duplicates=args.duplicates
+        )
         print(
             f"propose: {counts['proposed']} proposed "
             f"({counts['floor']} floor-named, {counts['unknown']} unknown-type "

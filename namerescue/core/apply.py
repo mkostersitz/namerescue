@@ -46,6 +46,14 @@ def _sanitize_filename(filename: str, dir_len: int) -> str:
     return f"{safe_stem}{ext}"
 
 
+def _jkey(entry: dict[str, Any]) -> str:
+    """Journal identity of one operation. Record ids are only the first 8
+    hex digits of the content hash, so identical files (duplicates) and even
+    the occasional hash-prefix collision share an id: the source path is
+    part of the key."""
+    return f"{entry['id']}|{Path(entry['src']).as_posix()}"
+
+
 def _read_journal(path: Path) -> dict[str, dict[str, Any]]:
     entries: dict[str, dict[str, Any]] = {}
     if not path.exists():
@@ -55,7 +63,7 @@ def _read_journal(path: Path) -> dict[str, dict[str, Any]]:
             line = line.strip()
             if line:
                 obj = json.loads(line)
-                entries[obj["id"]] = obj
+                entries[_jkey(obj)] = obj
     return entries
 
 
@@ -142,7 +150,7 @@ def run(
         target_dir = base_dir / rel_dir if rel_dir else base_dir
         used = used_by_dir.setdefault(target_dir.as_posix(), set())
 
-        prior = journal.get(rid)
+        prior = journal.get(_jkey({"id": rid, "src": src.as_posix()}))
         if prior is not None:
             src_p, dest_p = Path(prior["src"]), Path(prior["dest"])
             if _op_done(prior["op"], src_p, dest_p):
@@ -181,7 +189,7 @@ def run(
                        extra={"record_id": rid, "stage": "apply"})
             counts["errors"] += 1
 
-    _update_inventory_status(plan.parent, {r["id"] for r in rows})
+    _update_inventory_status(plan.parent, {_jkey(r) for r in rows})
     return counts
 
 
@@ -200,7 +208,7 @@ def _prune_empty_dirs(start: Path, base: Path | None) -> None:
         cur = cur.parent
 
 
-def _update_inventory_status(work_dir: Path, applied_ids: set[str]) -> None:
+def _update_inventory_status(work_dir: Path, applied_keys: set[str]) -> None:
     """Best-effort: mark applied records in the inventory if present."""
     inv_path = work_dir / "inventory.jsonl"
     if not inv_path.exists():
@@ -208,7 +216,8 @@ def _update_inventory_status(work_dir: Path, applied_ids: set[str]) -> None:
     records = inventory.read_records(inv_path)
     changed = False
     for rec in records:
-        if rec.id in applied_ids and rec.status == inventory.STATUS_PROPOSED:
+        key = _jkey({"id": rec.id, "src": rec.src})
+        if key in applied_keys and rec.status == inventory.STATUS_PROPOSED:
             rec.status = inventory.STATUS_APPLIED
             changed = True
     if changed:
