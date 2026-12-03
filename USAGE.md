@@ -218,6 +218,13 @@ place, completely untouched. Once you've spot-checked the results:
   nothing is double-renamed or lost.
 - Nothing is ever overwritten. If a target name already exists, a `(2)`
   suffix (or higher) is used instead.
+- **Copying again to a different `--dest` works**: "already done" is
+  tracked per destination, so the same plan can be copied to as many
+  destinations as you like. A copy does not change the inventory (the
+  records stay `proposed`; only `--mode rename` marks them `applied`), so
+  after improving the evidence or config you can simply re-run `propose`
+  and `apply` again. `undo` reverses *every* journaled operation, including
+  copies into earlier destinations.
 
 ### `undo` — reverse an apply
 

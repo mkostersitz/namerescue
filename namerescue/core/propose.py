@@ -155,6 +155,14 @@ def run(
 
     records = inventory.read_records(inv_path)
 
+    # A record marked applied whose source file is still in place was only
+    # copied (or its move was undone): it is a normal candidate again, so a
+    # re-run picks up improved evidence/naming. Moved files (source gone)
+    # stay applied -- their ``src`` is stale.
+    for r in records:
+        if r.status == inventory.STATUS_APPLIED and Path(r.src).exists():
+            r.status = inventory.STATUS_PROPOSED
+
     dedupe_cfg = cfg.get("dedupe", {})
     dup_mode = (duplicates or dedupe_cfg.get("action", "skip")).lower()
     if dup_mode not in ("skip", "quarantine"):
